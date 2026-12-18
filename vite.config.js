@@ -9,6 +9,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       workbox: { globPatterns: ['**/*.{js,css,html,png,woff2}'] },
       manifest: {
+        id: '/',
+        lang: 'en',
+        dir: 'ltr',
         name: 'thefacebook',
         short_name: 'thefacebook',
         description: 'A simple personal history.',

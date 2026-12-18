@@ -1,44 +1,109 @@
-<script>
-  import { onMount } from 'svelte';
-  import { save } from '../lib/entries.svelte.js';
-  import { todayISO, wordCount } from '../lib/stats.js';
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { save } from '../lib/entries.svelte';
+  import { parseISODate, todayISO, wordCount } from '../lib/stats';
+  import { readJSON, removeKey, writeJSON } from '../lib/storage';
+  import type { Entry } from '../lib/types';
 
-  let { entry = null, ondone } = $props();
+  interface Props {
+    entry?: Entry | null;
+    ondone: () => void;
+  }
+
+  let { entry = null, ondone }: Props = $props();
 
   const DRAFT = 'thefacebook-draft';
-  const draft = entry ? null : JSON.parse(localStorage.getItem(DRAFT) ?? 'null');
+  const DRAFT_DELAY = 250;
 
-  let title = $state(entry?.title ?? draft?.title ?? '');
-  let date = $state(entry?.date ?? todayISO());
-  let body = $state(entry?.body ?? draft?.body ?? '');
-  let restored = $state(Boolean(draft));
+  interface Draft {
+    title: string;
+    body: string;
+    date?: string;
+  }
+
+  function isDraft(value: unknown): value is Draft {
+    if (typeof value !== 'object' || value === null) return false;
+    const candidate = value as Record<string, unknown>;
+    return (
+      typeof candidate.title === 'string' &&
+      typeof candidate.body === 'string' &&
+      (candidate.date === undefined || typeof candidate.date === 'string')
+    );
+  }
+
+  const initial = untrack(() => {
+    const source = entry;
+    const stored = source ? null : readJSON<Draft>(DRAFT, isDraft);
+    const draftDate = stored?.date && parseISODate(stored.date) ? stored.date : todayISO();
+    return { source, stored, draftDate };
+  });
+  const draft = initial.stored;
+
+  let title = $state(initial.source?.title ?? draft?.title ?? '');
+  let date = $state(initial.source?.date ?? initial.draftDate);
+  let body = $state(initial.source?.body ?? draft?.body ?? '');
+  let restored = $state(draft !== null);
   let saving = $state(false);
   let error = $state('');
-  let form;
-  let titleInput;
+  let form: HTMLFormElement;
+  let titleInput: HTMLInputElement;
+  let draftTimer: ReturnType<typeof setTimeout> | undefined;
+  let draftEnabled = initial.source === null;
 
   const words = $derived(wordCount(body));
 
-  onMount(() => titleInput.focus());
+  function flushDraft(): void {
+    if (!draftEnabled) return;
+    if (title || body) writeJSON(DRAFT, { title, body, date });
+    else removeKey(DRAFT);
+  }
 
   $effect(() => {
-    if (entry) return;
-    if (title || body) localStorage.setItem(DRAFT, JSON.stringify({ title, body }));
-    else localStorage.removeItem(DRAFT);
+    if (!draftEnabled) return;
+    const snapshot = { title, body, date };
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      if (snapshot.title || snapshot.body) writeJSON(DRAFT, snapshot);
+      else removeKey(DRAFT);
+    }, DRAFT_DELAY);
   });
 
-  function discard() {
+  function handleHide(): void {
+    flushDraft();
+  }
+
+  function handleVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') flushDraft();
+  }
+
+  onDestroy(() => {
+    window.removeEventListener('pagehide', handleHide);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    clearTimeout(draftTimer);
+    flushDraft();
+  });
+
+  onMount(() => {
+    titleInput.focus();
+    window.addEventListener('pagehide', handleHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  });
+
+  function discard(): void {
     title = '';
     body = '';
     restored = false;
+    removeKey(DRAFT);
   }
 
-  function shortcut(event) {
+  function shortcut(event: KeyboardEvent): void {
+    if (saving) return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') form.requestSubmit();
   }
 
-  async function submit(event) {
+  async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (saving) return;
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
     if (!cleanTitle || !cleanBody) {
@@ -55,10 +120,12 @@
         body: cleanBody,
         createdAt: entry?.createdAt ?? Date.now()
       });
-      if (!entry) localStorage.removeItem(DRAFT);
+      draftEnabled = false;
+      clearTimeout(draftTimer);
+      removeKey(DRAFT);
       ondone();
     } catch (err) {
-      error = `Could not save the entry: ${err.message}`;
+      error = `Could not save the entry: ${err instanceof Error ? err.message : 'unknown error.'}`;
       saving = false;
     }
   }
@@ -94,14 +161,16 @@
   </div>
 
   <div class="actions">
-    <button class="btn primary" type="submit" disabled={saving}>{entry ? 'Save changes' : 'Publish'}</button>
+    <button class="btn primary" type="submit" disabled={saving}>
+      {entry ? 'Save changes' : 'Publish'}
+    </button>
     {#if entry}
       <button class="btn" type="button" onclick={ondone}>Cancel</button>
     {/if}
   </div>
 
   {#if error}
-    <p class="error">{error}</p>
+    <p class="error" role="alert">{error}</p>
   {/if}
 </form>
 

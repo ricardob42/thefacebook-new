@@ -1,21 +1,30 @@
-<script>
-  import { wordCount, readMinutes, longDate } from '../lib/stats.js';
-  import { shareEntry } from '../lib/share.js';
+<script lang="ts">
+  import { wordCount, readMinutes, longDate } from '../lib/stats';
+  import { shareEntry } from '../lib/share';
+  import type { Entry as EntryData } from '../lib/types';
 
-  let { entry, index, leaving, onedit, onremove } = $props();
+  interface Props {
+    entry: EntryData;
+    index: number;
+    leaving: boolean;
+    onedit: (entry: EntryData) => void;
+    onremove: (id: string) => void;
+  }
+
+  let { entry, index, leaving, onedit, onremove }: Props = $props();
 
   let expanded = $state(false);
   let confirming = $state(false);
   let sharing = $state(false);
   let shareError = $state('');
 
-  async function share() {
+  async function share(): Promise<void> {
     sharing = true;
     shareError = '';
     try {
       await shareEntry(entry);
     } catch (error) {
-      shareError = `Could not share: ${error.message}`;
+      shareError = `Could not share: ${error instanceof Error ? error.message : 'unknown error.'}`;
     } finally {
       sharing = false;
     }
@@ -42,14 +51,23 @@
         <button class="btn danger" type="button" onclick={() => onremove(entry.id)}>Remove</button>
         <button class="btn ghost" type="button" onclick={() => (confirming = false)}>Keep</button>
       {:else}
-        <button class="btn ghost" type="button" onclick={share} disabled={sharing}>{sharing ? 'Sharing…' : 'Share'}</button>
-        <button class="btn ghost" type="button" onclick={() => onedit(entry)}>Edit</button>
-        <button class="btn ghost" type="button" onclick={() => (confirming = true)}>Remove</button>
+        <button
+          class="btn ghost"
+          type="button"
+          onclick={share}
+          disabled={sharing || leaving}
+        >
+          {sharing ? 'Sharing…' : 'Share'}
+        </button>
+        <button class="btn ghost" type="button" onclick={() => onedit(entry)} disabled={leaving}>Edit</button>
+        <button class="btn ghost" type="button" onclick={() => (confirming = true)} disabled={leaving}>
+          Remove
+        </button>
       {/if}
     </span>
   </footer>
   {#if shareError}
-    <p class="share-error">{shareError}</p>
+    <p class="share-error" role="alert">{shareError}</p>
   {/if}
 </article>
 

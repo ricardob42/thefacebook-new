@@ -1,5 +1,9 @@
-<script>
-  let { lit = false } = $props();
+<script lang="ts">
+  interface Props {
+    lit?: boolean;
+  }
+
+  let { lit = false }: Props = $props();
 </script>
 
 <svg class="flame" class:lit viewBox="0 0 24 30" aria-hidden="true">
@@ -26,24 +30,9 @@
     width: 26px;
     height: 32px;
     transform-origin: 50% 90%;
-    transition: filter 0.4s;
   }
 
   .flame.lit {
     filter: drop-shadow(0 0 8px color-mix(in srgb, var(--flame-bottom) 55%, transparent));
-    animation: flicker 2.4s ease-in-out infinite;
-  }
-
-  @keyframes flicker {
-    0%,
-    100% {
-      transform: scale(1) rotate(0deg);
-    }
-    30% {
-      transform: scale(1.06, 1.1) rotate(-2deg);
-    }
-    60% {
-      transform: scale(0.97, 1.03) rotate(1.5deg);
-    }
   }
 </style>

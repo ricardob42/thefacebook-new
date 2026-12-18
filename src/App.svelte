@@ -1,39 +1,43 @@
-<script>
+<script lang="ts">
   import { onMount } from 'svelte';
-  import { load } from './lib/entries.svelte.js';
-  import { theme, toggleTheme } from './lib/theme.svelte.js';
+  import { load } from './lib/entries.svelte';
+  import { theme, toggleTheme } from './lib/theme.svelte';
+  import type { Entry } from './lib/types';
   import History from './components/History.svelte';
   import Editor from './components/Editor.svelte';
   import Backup from './components/Backup.svelte';
 
-  const tabs = [
+  type TabId = 'history' | 'publish' | 'backup';
+
+  const tabs: readonly (readonly [TabId, string])[] = [
     ['history', 'History'],
     ['publish', 'Publish'],
     ['backup', 'Backup']
   ];
 
-  let tab = $state('history');
-  let editing = $state(null);
+  let tab = $state<TabId>('history');
+  let editing = $state<Entry | null>(null);
 
-  const index = $derived(tabs.findIndex(([id]) => id === tab));
+  const index = $derived(Math.max(tabs.findIndex(([id]) => id === tab), 0));
 
   onMount(() => {
     if (new URLSearchParams(location.search).get('tab') === 'publish') tab = 'publish';
-    load();
-    navigator.storage?.persist?.();
+    void load();
+    const persisted: Promise<boolean> | undefined = navigator.storage?.persist?.();
+    persisted?.catch(() => undefined);
   });
 
-  function go(id) {
+  function go(id: TabId): void {
     tab = id;
     if (id !== 'publish') editing = null;
   }
 
-  function edit(entry) {
+  function edit(entry: Entry): void {
     editing = entry;
     tab = 'publish';
   }
 
-  function finish() {
+  function finish(): void {
     editing = null;
     tab = 'history';
   }
@@ -42,7 +46,12 @@
 <header class="site-header">
   <div class="header-inner">
     <div class="logo">thefacebook<span class="dot"></span></div>
-    <button class="btn theme" type="button" onclick={toggleTheme}>
+    <button
+      class="btn theme"
+      type="button"
+      aria-label={theme.mode === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
+      onclick={toggleTheme}
+    >
       {theme.mode === 'dark' ? 'Light' : 'Dark'}
     </button>
   </div>
@@ -54,7 +63,7 @@
     <p>A simple personal record.</p>
   </section>
 
-  <nav class="tabs" style="--i:{index}">
+  <nav class="tabs" style="--i:{index}" aria-label="Sections">
     {#each tabs as [id, label]}
       <button type="button" aria-current={tab === id ? 'page' : undefined} onclick={() => go(id)}>
         {label}
@@ -89,9 +98,7 @@
     z-index: 10;
     padding-top: env(safe-area-inset-top);
     border-bottom: 1px solid var(--line);
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--bg);
   }
 
   .header-inner {
@@ -118,19 +125,7 @@
     height: 7px;
     border-radius: 50%;
     background: var(--accent);
-    animation: pulse 2.8s ease-in-out infinite;
-  }
-
-  @keyframes pulse {
-    0%,
-    100% {
-      box-shadow: 0 0 0 0 var(--glow);
-      transform: scale(1);
-    }
-    50% {
-      box-shadow: 0 0 0 7px transparent;
-      transform: scale(1.25);
-    }
+    box-shadow: 0 0 0 3px var(--glow);
   }
 
   .theme {

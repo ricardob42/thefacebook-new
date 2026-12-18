@@ -9,13 +9,22 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>thefacebook</title>
     <script>
-      document.documentElement.dataset.theme =
-        localStorage.getItem('thefacebook-theme') ||
-        (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      try {
+        var stored = localStorage.getItem('thefacebook-theme');
+        var mode = stored === 'dark' || stored === 'light'
+          ? stored
+          : matchMedia('(prefers-color-scheme: light)').matches
+            ? 'light'
+            : 'dark';
+        document.documentElement.dataset.theme = mode;
+      } catch (error) {
+        document.documentElement.dataset.theme = 'dark';
+      }
     </script>
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.js"></script>
+    <noscript>thefacebook needs JavaScript to store and read your entries on this device.</noscript>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

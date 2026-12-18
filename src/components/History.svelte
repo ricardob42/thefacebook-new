@@ -1,46 +1,82 @@
-<script>
-  import { entries, remove } from '../lib/entries.svelte.js';
-  import { wordCount, streak, streakTier, wroteToday, monthLabel } from '../lib/stats.js';
+<script lang="ts">
+  import { entries, load, remove } from '../lib/entries.svelte';
+  import { wordCount, streak, streakTier, wroteToday, monthLabel } from '../lib/stats';
+  import type { Entry as EntryData } from '../lib/types';
   import Entry from './Entry.svelte';
   import Flame from './Flame.svelte';
 
-  let { onedit, onpublish } = $props();
+  interface Props {
+    onedit: (entry: EntryData) => void;
+    onpublish: () => void;
+  }
+
+  let { onedit, onpublish }: Props = $props();
 
   let query = $state('');
-  let leavingId = $state(null);
+  let leaving = $state<string[]>([]);
+  let removeError = $state('');
 
-  const totalWords = $derived(entries.list.reduce((sum, e) => sum + wordCount(e.body), 0));
+  const totalWords = $derived(entries.list.reduce((sum, entry) => sum + wordCount(entry.body), 0));
   const days = $derived(streak(entries.list));
   const lit = $derived(days > 0 && wroteToday(entries.list));
   const tier = $derived(lit ? streakTier(days) : 0);
 
+  const haystack = $derived.by(() => {
+    const map = new Map<string, string>();
+    for (const entry of entries.list) {
+      map.set(entry.id, `${entry.title}\n${entry.body}`.toLowerCase());
+    }
+    return map;
+  });
+
   const visible = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return entries.list;
-    return entries.list.filter((e) => e.title.toLowerCase().includes(q) || e.body.toLowerCase().includes(q));
+    return entries.list.filter((entry) => haystack.get(entry.id)?.includes(q) ?? false);
   });
 
-  const months = $derived.by(() => {
-    const groups = new Map();
+  const months = $derived.by((): [string, EntryData[]][] => {
+    const groups = new Map<string, EntryData[]>();
     for (const entry of visible) {
       const key = entry.date.slice(0, 7);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(entry);
+      const bucket = groups.get(key);
+      if (bucket) bucket.push(entry);
+      else groups.set(key, [entry]);
     }
     return [...groups];
   });
 
-  function erase(id) {
-    leavingId = id;
-    setTimeout(async () => {
+  function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function reducedMotion(): boolean {
+    return matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  async function erase(id: string): Promise<void> {
+    if (leaving.includes(id)) return;
+    leaving = [...leaving, id];
+    try {
+      if (!reducedMotion()) await wait(260);
       await remove(id);
-      leavingId = null;
-    }, 260);
+      removeError = '';
+    } catch (error) {
+      removeError = error instanceof Error ? error.message : 'Could not remove the entry.';
+    } finally {
+      leaving = leaving.filter((current) => current !== id);
+    }
   }
 </script>
 
 {#if entries.loaded}
-  {#if !entries.list.length}
+  {#if entries.error}
+    <div class="panel empty">
+      <h2>Could not load your entries.</h2>
+      <p>{entries.error}</p>
+      <button class="btn primary" type="button" onclick={() => void load()}>Try again</button>
+    </div>
+  {:else if !entries.list.length}
     <div class="panel empty">
       <div class="emblem"><span></span></div>
       <h2>No entries yet.</h2>
@@ -57,16 +93,33 @@
       </div>
     </dl>
 
-    <input class="search" type="search" placeholder="Search your history" bind:value={query} />
+    <label class="sr-only" for="search">Search your history</label>
+    <input
+      id="search"
+      class="search"
+      type="search"
+      placeholder="Search your history"
+      bind:value={query}
+    />
 
     {#each months as [key, items] (key)}
       <h2 class="month">{monthLabel(key)}</h2>
       {#each items as entry, i (entry.id)}
-        <Entry {entry} index={Math.min(i, 8)} leaving={leavingId === entry.id} {onedit} onremove={erase} />
+        <Entry
+          {entry}
+          index={Math.min(i, 8)}
+          leaving={leaving.includes(entry.id)}
+          {onedit}
+          onremove={erase}
+        />
       {/each}
     {:else}
       <p class="none">Nothing matches “{query.trim()}”.</p>
     {/each}
+
+    {#if removeError}
+      <p class="remove-error" role="alert">{removeError}</p>
+    {/if}
   {/if}
 {/if}
 
@@ -105,26 +158,18 @@
   .emblem::after {
     content: '';
     position: absolute;
-    inset: 0;
     border: 1.5px solid var(--accent);
     border-radius: 50%;
-    opacity: 0;
-    animation: ripple 3.2s ease-out infinite;
+    opacity: 0.3;
+  }
+
+  .emblem::before {
+    inset: 0;
   }
 
   .emblem::after {
-    animation-delay: 1.6s;
-  }
-
-  @keyframes ripple {
-    from {
-      transform: scale(0.25);
-      opacity: 0.8;
-    }
-    to {
-      transform: scale(1);
-      opacity: 0;
-    }
+    inset: -14px;
+    opacity: 0.14;
   }
 
   .stats {
@@ -137,6 +182,7 @@
   .stats div {
     display: flex;
     flex-direction: column-reverse;
+    min-width: 0;
     padding: 14px 16px;
     border: 1px solid var(--line);
     border-radius: 16px;
@@ -146,10 +192,12 @@
   .stats dd {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 30px;
+    font-size: clamp(18px, 5vw, 30px);
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     line-height: 1.1;
     letter-spacing: -0.03em;
+    overflow-wrap: anywhere;
   }
 
   .streak dd {
@@ -169,6 +217,17 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .search {
@@ -208,5 +267,11 @@
     margin: 40px 0;
     color: var(--muted);
     text-align: center;
+  }
+
+  .remove-error {
+    margin: 14px 0 0;
+    color: var(--danger);
+    font-size: 13px;
   }
 </style>
