@@ -4,4 +4,7 @@ import '@fontsource-variable/bricolage-grotesque';
 import './app.css';
 import App from './App.svelte';
 
-mount(App, { target: document.getElementById('app') });
+const target = document.getElementById('app');
+if (!target) throw new Error('The application root is missing.');
+
+mount(App, { target });

@@ -1,79 +1,96 @@
-<script>
-  import { entries, replaceAll } from '../lib/entries.svelte.js';
+<script lang="ts">
+  import { entries, replaceAll } from '../lib/entries.svelte';
+  import { MAX_BACKUP_BYTES, buildBackup, exportRefusal, mergeEntries, parseBackup } from '../lib/backup';
+  import { readString, writeString } from '../lib/storage';
+  import type { Entry } from '../lib/types';
 
   const LAST = 'thefacebook-last-backup';
 
-  let input;
-  let pending = $state.raw(null);
+  let input: HTMLInputElement;
+  let pending: Entry[] | null = $state.raw(null);
   let message = $state('');
   let failed = $state(false);
-  let lastBackup = $state(localStorage.getItem(LAST));
+  let busy = $state(false);
+  let lastBackup = $state(storedDate(readString(LAST)));
 
-  function say(text, isError = false) {
+  function storedDate(value: string | null): string | null {
+    if (!value || Number.isNaN(Date.parse(value))) return null;
+    return value;
+  }
+
+  function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : 'unknown error.';
+  }
+
+  function say(text: string, isError = false): void {
     message = text;
     failed = isError;
   }
 
-  function exportBackup() {
-    const payload = {
-      format: 'thefacebook-backup',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      posts: $state.snapshot(entries.list)
-    };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+  function exportBackup(): void {
+    const payload = buildBackup($state.snapshot(entries.list));
+    const json = JSON.stringify(payload, null, 2);
+    const refusal = exportRefusal(payload.posts, json);
+    if (refusal) {
+      say(refusal, true);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `thefacebook-backup-${payload.exportedAt.slice(0, 10)}.json`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     lastBackup = payload.exportedAt;
-    localStorage.setItem(LAST, lastBackup);
+    writeString(LAST, lastBackup);
     say(`Exported ${payload.posts.length} entries.`);
   }
 
-  async function pick() {
-    const file = input.files[0];
+  async function pick(): Promise<void> {
+    const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    if (file.size > MAX_BACKUP_BYTES) {
+      pending = null;
+      say('This file is too large to restore.', true);
+      return;
+    }
     try {
-      const data = JSON.parse(await file.text());
-      if (data?.format !== 'thefacebook-backup' || !Array.isArray(data.posts)) {
-        throw new Error('This is not a valid thefacebook backup.');
+      const result = parseBackup(await file.text());
+      if (!result.ok) {
+        pending = null;
+        say(result.error, true);
+        return;
       }
-      pending = data.posts
-        .filter((p) => p && ['id', 'title', 'body', 'date'].every((key) => typeof p[key] === 'string'))
-        .map((p) => ({
-          id: p.id,
-          title: p.title,
-          date: p.date,
-          body: p.body,
-          createdAt: Number(p.createdAt) || Date.now()
-        }));
+      pending = result.posts;
       say('');
     } catch (err) {
       pending = null;
-      say(`Could not read the backup: ${err.message}`, true);
+      say(`Could not read the backup: ${messageOf(err)}`, true);
     }
   }
 
-  async function restore(mode) {
+  async function restore(mode: 'merge' | 'replace'): Promise<void> {
     const incoming = pending;
+    if (!incoming || !incoming.length || busy) return;
+    busy = true;
     const list =
-      mode === 'merge'
-        ? [...new Map([...$state.snapshot(entries.list), ...incoming].map((p) => [p.id, p])).values()]
-        : incoming;
+      mode === 'merge' ? mergeEntries($state.snapshot(entries.list), incoming) : incoming;
     try {
       await replaceAll(list);
       pending = null;
       say(`Restored ${incoming.length} entries.`);
     } catch (err) {
-      say(`Could not restore the backup: ${err.message}`, true);
+      say(`Could not restore the backup: ${messageOf(err)}`, true);
+    } finally {
+      busy = false;
     }
   }
 
   const lastLabel = $derived(
-    lastBackup ? new Date(lastBackup).toLocaleDateString(undefined, { dateStyle: 'long' }) : null
+    lastBackup
+      ? new Date(lastBackup).toLocaleDateString(undefined, { dateStyle: 'long' })
+      : null
   );
 </script>
 
@@ -94,16 +111,27 @@
     <input bind:this={input} type="file" accept="application/json,.json" hidden onchange={pick} />
   </div>
 
-  {#if pending}
+  {#if pending && pending.length}
     <div class="confirm">
       <p>
         <strong>{pending.length} {pending.length === 1 ? 'entry' : 'entries'}</strong> found. You have
         {entries.list.length} on this device.
       </p>
       <div class="actions">
-        <button class="btn primary" type="button" onclick={() => restore('merge')}>Merge with current</button>
-        <button class="btn" type="button" onclick={() => restore('replace')}>Replace all</button>
-        <button class="btn ghost" type="button" onclick={() => (pending = null)}>Cancel</button>
+        <button
+          class="btn primary"
+          type="button"
+          disabled={busy}
+          onclick={() => restore('merge')}
+        >
+          Merge with current
+        </button>
+        <button class="btn" type="button" disabled={busy} onclick={() => restore('replace')}>
+          Replace all
+        </button>
+        <button class="btn ghost" type="button" disabled={busy} onclick={() => (pending = null)}>
+          Cancel
+        </button>
       </div>
     </div>
   {:else}
@@ -111,7 +139,7 @@
   {/if}
 
   {#if message}
-    <p class="message" class:failed>{message}</p>
+    <p class="message" class:failed role={failed ? 'alert' : 'status'}>{message}</p>
   {/if}
 </section>
 

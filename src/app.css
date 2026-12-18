@@ -23,7 +23,7 @@
   --surface-2: #ece4d3;
   --line: #dcd2bd;
   --text: #1a2138;
-  --muted: #677088;
+  --muted: #626b82;
   --accent: #b85a06;
   --on-accent: #ffffff;
   --danger: #b4261f;
@@ -64,6 +64,27 @@
   --flame-top: #c9a8ff;
   --flame-bottom: #8b4cf0;
   --flame-num: #a97bff;
+}
+
+/* Contadores en tema claro: ≥4.5:1 sobre --surface (#fffdf8) y --bg (#f4efe5). */
+[data-theme='light'] [data-tier='1'] {
+  --flame-num: #a25900;
+}
+
+[data-theme='light'] [data-tier='2'] {
+  --flame-num: #bf4000;
+}
+
+[data-theme='light'] [data-tier='3'] {
+  --flame-num: #d80a00;
+}
+
+[data-theme='light'] [data-tier='4'] {
+  --flame-num: #b918c2;
+}
+
+[data-theme='light'] [data-tier='5'] {
+  --flame-num: #7f3bff;
 }
 
 *,
@@ -253,6 +274,11 @@ h3 {
   *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  html {
+    scroll-behavior: auto;
   }
 }

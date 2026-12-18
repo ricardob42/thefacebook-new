@@ -1,14 +1,21 @@
-import { longDate } from './stats.js';
+import { longDate } from './stats';
+import type { Entry } from './types';
 
 const WIDTH = 1080;
 const PAD = 96;
-const MAX_BODY_LINES = 140;
-const COLORS = { bg: '#0a1020', surface: '#111a2e', text: '#e9edf6', muted: '#8f9cb6', accent: '#ffb454' };
+const MAX_BODY_LINES = 100;
+const COLORS = {
+  bg: '#0a1020',
+  surface: '#111a2e',
+  text: '#e9edf6',
+  muted: '#8f9cb6',
+  accent: '#ffb454'
+};
 const DISPLAY = '"Fraunces Variable", Georgia, serif';
 const UI = '"Bricolage Grotesque Variable", system-ui, sans-serif';
 
-function wrap(ctx, text, maxWidth) {
-  const lines = [];
+function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = [];
   for (const paragraph of text.split('\n')) {
     if (!paragraph.trim()) {
       lines.push('');
@@ -29,14 +36,37 @@ function wrap(ctx, text, maxWidth) {
   return lines;
 }
 
-export async function renderEntryPng(entry) {
-  await Promise.all([
-    document.fonts.load(`600 64px ${DISPLAY}`),
-    document.fonts.load(`400 34px ${DISPLAY}`),
-    document.fonts.load(`600 22px ${UI}`)
-  ]);
+function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('This browser cannot render images.');
+  return ctx;
+}
 
-  const measure = document.createElement('canvas').getContext('2d');
+function isNamed(error: unknown, name: string): boolean {
+  return error instanceof DOMException && error.name === name;
+}
+
+function download(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function renderEntryPng(entry: Entry): Promise<Blob> {
+  try {
+    await Promise.all([
+      document.fonts.load(`600 64px ${DISPLAY}`),
+      document.fonts.load(`400 34px ${DISPLAY}`),
+      document.fonts.load(`600 22px ${UI}`)
+    ]);
+  } catch {
+    // Las fuentes son opcionales: se dibuja con la tipografía de respaldo.
+  }
+
+  const measure = context2d(document.createElement('canvas'));
   const textWidth = WIDTH - PAD * 2;
 
   measure.font = `600 64px ${DISPLAY}`;
@@ -45,10 +75,10 @@ export async function renderEntryPng(entry) {
 
   measure.font = `400 34px ${DISPLAY}`;
   let bodyLines = wrap(measure, entry.body, textWidth);
-  const truncated = bodyLines.length > MAX_BODY_LINES;
-  if (truncated) {
+  if (bodyLines.length > MAX_BODY_LINES) {
     bodyLines = bodyLines.slice(0, MAX_BODY_LINES);
-    bodyLines[bodyLines.length - 1] = bodyLines[bodyLines.length - 1].replace(/\s*$/, '') + ' …';
+    const last = bodyLines.at(-1);
+    if (last !== undefined) bodyLines[bodyLines.length - 1] = `${last.replace(/\s*$/, '')} …`;
   }
   const bodyLine = 52;
 
@@ -61,7 +91,7 @@ export async function renderEntryPng(entry) {
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
+  const ctx = context2d(canvas);
 
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, WIDTH, height);
@@ -76,7 +106,6 @@ export async function renderEntryPng(entry) {
   ctx.fillRect(PAD, PAD - 24, 64, 6);
 
   let y = PAD + 24;
-  ctx.fillStyle = COLORS.accent;
   ctx.font = `600 22px ${UI}`;
   ctx.textBaseline = 'top';
   ctx.fillText(longDate(entry.date).toUpperCase(), PAD, y);
@@ -91,7 +120,6 @@ export async function renderEntryPng(entry) {
   }
   y += 40;
 
-  ctx.fillStyle = COLORS.text;
   ctx.font = `400 34px ${DISPLAY}`;
   for (const line of bodyLines) {
     y += bodyLine;
@@ -107,11 +135,14 @@ export async function renderEntryPng(entry) {
   ctx.fillText('thefacebook · personal history', PAD, footerY + 6);
 
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not create the image.'))), 'image/png');
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Could not create the image.'))),
+      'image/png'
+    );
   });
 }
 
-function slugify(text) {
+function slugify(text: string): string {
   return text
     .toLowerCase()
     .normalize('NFKD')
@@ -120,24 +151,20 @@ function slugify(text) {
     .slice(0, 60);
 }
 
-export async function shareEntry(entry) {
+export async function shareEntry(entry: Entry): Promise<void> {
   const blob = await renderEntryPng(entry);
   const name = `${entry.date}-${slugify(entry.title) || 'entry'}.png`;
   const file = new File([blob], name, { type: 'image/png' });
 
-  if (navigator.canShare?.({ files: [file] })) {
+  if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: entry.title });
+      return;
     } catch (error) {
-      if (error.name !== 'AbortError') throw error;
+      if (isNamed(error, 'AbortError')) return;
+      if (!isNamed(error, 'NotAllowedError')) throw error;
     }
-    return;
   }
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  URL.revokeObjectURL(url);
+  download(blob, name);
 }
